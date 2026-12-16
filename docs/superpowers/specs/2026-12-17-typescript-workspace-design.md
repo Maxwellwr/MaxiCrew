@@ -16,8 +16,8 @@ Establish the smallest useful development foundation that later task, role and e
 - Use Vitest as the test runner, as selected by the maintainer.
 - Commit the npm lockfile and provide root scripts for installation consumers, type-checking and tests.
 - Add continuous integration that runs the checks on every supported Node.js line without provider credentials.
-- Include a synthetic offline smoke test that proves the workspace and test runner work without an SDK, remote repository, credentials or production service.
-- Document the supported runtime versions and local development commands.
+- Include a meaningful offline test with synthetic input and an observable expected result, proving that the workspace and test runner work without an SDK, remote repository, credentials or production service. A trivially true assertion does not satisfy this goal.
+- Document the supported runtime versions and local development commands in `README.md`, and update design-only statements in `AGENTS.md` when real scripts exist.
 - Keep all packages private and make no release or npm namespace decision.
 
 ## Non-goals
@@ -69,6 +69,7 @@ Add linting, formatting, coverage and release tooling together with the workspac
 - `.github/workflows/ci.yml`: checkout, Node setup, `npm ci`, type-check and offline test for Node 22, 24 and 26.
 - `.gitignore`: generated output, dependency directories and test artifacts.
 - `README.md`: development prerequisites and commands, while retaining the design-phase status.
+- `AGENTS.md`: replace the statement that no install, build or test scripts exist with accurate current guidance; do not commit or refer to the local handoff note.
 
 ## Verification
 
@@ -85,4 +86,4 @@ The change is complete only when the resulting base and head revisions, exact co
 
 ## Builder discretion
 
-The builder may choose compatible locked dependency versions, ordinary TypeScript compiler settings and the smallest smoke fixture that avoids establishing a production API. Any additional workspace, public API, network requirement or development tool requires a design change.
+The builder may choose compatible locked dependency versions, ordinary TypeScript compiler settings and the smallest meaningful synthetic fixture that avoids establishing a production API. The test must exercise an actual transformation or module boundary rather than only assert a constant. Any additional workspace, public API, network requirement or development tool requires a design change.
