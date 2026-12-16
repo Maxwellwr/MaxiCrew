@@ -37,6 +37,19 @@ Teams often repeat the same setup for every repository: define who writes code, 
 
 Demonstrate the same implementation and review workflow in a local-only Git repository and a hosted repository, without copying agent definitions between them.
 
+## Development
+
+The repository contains private TypeScript workspace scaffolding for development. It is not a published package or production build. Use Node.js 22, 24 or 26.
+
+```bash
+npm ci
+npm run typecheck
+npm test
+npm run test:offline
+```
+
+Installation may access the npm registry. `test:offline` runs Vitest with npm offline mode enabled. The tests use synthetic data and require no provider credentials, Git remote or running AI service.
+
 Design feedback is welcome in [Issues](https://github.com/Maxwellwr/MaxiCrew/issues).
 
 ## Licensing proposal
