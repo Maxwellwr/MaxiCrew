@@ -39,7 +39,7 @@ Demonstrate the same implementation and review workflow in a local-only Git repo
 
 ## Development
 
-The repository contains private TypeScript workspace scaffolding for development. It is not a published package or production build. Use Node.js 22, 24 or 26.
+The repository contains private TypeScript workspace scaffolding for development. It is not a published package or production build. Use Node.js 24 or 26.
 
 ```bash
 npm ci

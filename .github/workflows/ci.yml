@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        node-version: [22, 24, 26]
+        node-version: [24, 26]
     steps:
       - name: Check out repository
         uses: actions/checkout@v4

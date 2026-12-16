@@ -11,7 +11,7 @@ Establish the smallest useful development foundation that later task, role and e
 ## Goals
 
 - Establish npm workspaces with an initial private `packages/core` workspace.
-- Support the maintained Node.js LTS lines: 22, 24 and 26. Node.js 20 is end-of-life and is not supported.
+- Support the maintained Node.js LTS lines: 24 and 26. Node.js 20 is end-of-life and is not supported.
 - Use TypeScript for source and static checks.
 - Use Vitest as the test runner, as selected by the maintainer.
 - Commit the npm lockfile and provide root scripts for installation consumers, type-checking and tests.
@@ -66,7 +66,7 @@ Add linting, formatting, coverage and release tooling together with the workspac
 - Root TypeScript configuration and Vitest configuration, with workspace-specific configuration only where needed.
 - `packages/core/package.json`: private working package name, explicitly not a publication decision.
 - `packages/core/src` and `packages/core/test`: a minimal synthetic smoke fixture; no task or runtime contract.
-- `.github/workflows/ci.yml`: checkout, Node setup, `npm ci`, type-check and offline test for Node 22, 24 and 26.
+- `.github/workflows/ci.yml`: checkout, Node setup, `npm ci`, type-check and offline test for Node 24 and 26.
 - `.gitignore`: generated output, dependency directories and test artifacts.
 - `README.md`: development prerequisites and commands, while retaining the design-phase status.
 - `AGENTS.md`: replace the statement that no install, build or test scripts exist with accurate current guidance; do not commit or refer to the local handoff note.
@@ -80,7 +80,7 @@ For the local Node.js 24 environment, record the results of:
 3. A non-watch Vitest run with npm offline mode enabled and no provider credentials supplied.
 4. A repeated test run to confirm that no generated files or credentials are required.
 
-CI must run the same lockfile installation, type-check and offline test steps on Node.js 22, 24 and 26. Installation may use the package registry; the test phase must not require network access. No test may assert that a developer's local environment lacks credentials.
+CI must run the same lockfile installation, type-check and offline test steps on Node.js 24 and 26. Installation may use the package registry; the test phase must not require network access. No test may assert that a developer's local environment lacks credentials.
 
 The change is complete only when the resulting base and head revisions, exact commands and outcomes are reported. CI configuration is not evidence that hosted CI ran unless its actual result is available.
 

@@ -6,13 +6,13 @@
 
 **Architecture:** One root npm workspace contains only the initial `packages/core` package. TypeScript performs static checks without emitting build artifacts; Vitest runs a small internal transformation over synthetic data. GitHub Actions repeats lockfile installation, type-checking and offline tests on every supported Node.js LTS line.
 
-**Tech Stack:** npm workspaces, TypeScript, Vitest, Node.js 22/24/26, GitHub Actions
+**Tech Stack:** npm workspaces, TypeScript, Vitest, Node.js 24/26, GitHub Actions
 
 **Spec:** `docs/superpowers/specs/2026-12-17-typescript-workspace-design.md`
 
 ## Global Constraints
 
-- Support Node.js `^22.0.0 || ^24.0.0 || ^26.0.0`; Node.js 20 is not supported.
+- Support Node.js `^24.0.0 || ^26.0.0`; Node.js 22 support was withdrawn by maintainer decision during implementation.
 - Set `private: true` on the root and initial core package. Do not publish or add release automation.
 - Keep core independent of runtime, Git host, credentials, model names and project domain.
 - Use only synthetic fixtures. Tests must not require network, a running AI service, a Git remote or provider credentials.
@@ -55,7 +55,7 @@ Configure root package `maxicrew-workspace` with `private: true`, `workspaces: [
 - `test`: `vitest run`
 - `test:offline`: `npm --offline test`
 
-Set `.npmrc` to `engine-strict=true`. Configure strict, no-emit TypeScript with an ES2022 target, ESNext modules, bundler module resolution and Node 22 types. Include `packages/**/*.ts` and `vitest.config.ts`. Configure Vitest to include `packages/*/test/**/*.test.ts` and disable watch mode. Create private, version `0.0.0`, type-module package `@maxicrew/core` as a working name only.
+Set `.npmrc` to `engine-strict=true`. Configure strict, no-emit TypeScript with an ES2022 target, ESNext modules, bundler module resolution and Node 24 types. Include `packages/**/*.ts` and `vitest.config.ts`. Configure Vitest to include `packages/*/test/**/*.test.ts` and disable watch mode. Create private, version `0.0.0`, type-module package `@maxicrew/core` as a working name only.
 
 Write `offline-smoke.test.ts` with two tests before creating its source import:
 - `summarizeFixtureValues([2, 3, 5])` deeply equals `{ count: 3, total: 10 }`.
@@ -65,7 +65,7 @@ Ignore `node_modules/`, `dist/`, `coverage/` and `.vitest/`.
 
 - [ ] **Step 2: Install and lock the selected development dependencies**
 
-Run: `npm install --save-dev typescript vitest @types/node@^22`
+Run: `npm install --save-dev typescript vitest @types/node@^24`
 
 Expected: root `package-lock.json` is generated; all packages remain private and no publish configuration or credential is added.
 
@@ -113,7 +113,7 @@ git commit -m "Bootstrap the TypeScript workspace and offline tests"
 
 - [ ] **Step 1: Add the CI workflow**
 
-Use `actions/checkout@v4` and `actions/setup-node@v4` on `ubuntu-latest`. Set top-level `permissions: contents: read`, disable credential persistence in checkout, and use a fail-fast Node.js matrix containing exactly `22`, `24` and `26`. For every matrix entry, run in order:
+Use `actions/checkout@v4` and `actions/setup-node@v4` on `ubuntu-latest`. Set top-level `permissions: contents: read`, disable credential persistence in checkout, and use a fail-fast Node.js matrix containing exactly `24` and `26`. For every matrix entry, run in order:
 1. `npm ci`
 2. `npm run typecheck`
 3. `npm run test:offline`
@@ -151,7 +151,7 @@ git commit -m "Add offline CI across supported Node versions"
 
 - [ ] **Step 1: Update development documentation**
 
-In `README.md`, retain the design-phase and no-released-package statements. Add a Development section documenting Node.js 22, 24 or 26 and:
+In `README.md`, retain the design-phase and no-released-package statements. Add a Development section documenting Node.js 24 or 26 and:
 ```bash
 npm ci
 npm run typecheck
