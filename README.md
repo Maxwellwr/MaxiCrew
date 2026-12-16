@@ -2,7 +2,18 @@
 
 MaxiCrew is a proposed toolkit for coordinating AI development agents across Git repositories, starting with OpenCode.
 
-**Status: design phase.** No installable package is available yet.
+**Status: design phase.** There is no installable package yet. The first target is a TypeScript monorepo distributed through npm, with a runtime-independent core and an OpenCode plugin.
+
+## Start here
+
+| If you want to... | Read |
+| --- | --- |
+| Understand the intended workflow | [Vision](docs/vision.md) and [glossary](docs/glossary.md) |
+| Evaluate the design | [Architecture](docs/architecture.md) and [RFC 0001](docs/rfc/0001-architecture.md) |
+| Try the first milestone when it lands | [Roadmap and acceptance criteria](docs/roadmap.md) |
+| Choose a model for a task | [Benchmark results](docs/research/model-benchmarks.md) |
+| Understand costs and context | [Subscription accounting](docs/research/subscription-accounting.md) and [instruction loading](docs/research/instruction-loading.md) |
+| Help shape the project | [Contributing](CONTRIBUTING.md) and [development workflow](docs/decisions/development-workflow.md) |
 
 ## What should travel between projects?
 
@@ -27,3 +38,7 @@ Teams often repeat the same setup for every repository: define who writes code, 
 Demonstrate the same implementation and review workflow in a local-only Git repository and a hosted repository, without copying agent definitions between them.
 
 Design feedback is welcome in [Issues](https://github.com/Maxwellwr/MaxiCrew/issues).
+
+## Licensing proposal
+
+The proposed **source-available** model would permit internal business use and building commercial products with MaxiCrew. Selling MaxiCrew itself or offering its functionality as a commercial service would require a separate agreement. See the [community license draft](LICENSE), [commercial examples](COMMERCIAL.md) and [brand policy draft](TRADEMARK.md). These drafts do not grant rights or announce a release.

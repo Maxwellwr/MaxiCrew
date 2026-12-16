@@ -1,0 +1,11 @@
+# Requests for comments
+
+RFCs record decisions that affect more than one component. Start a pull request with the next free four-digit number, a short title, status, problem, examples, alternatives, trade-offs, verification criteria and open questions.
+
+Status progresses from **Draft** to **Accepted** or **Rejected** by an explicit maintainer decision. A later RFC may supersede an accepted one; link both documents. Merging a draft for discussion does not approve every option in it.
+
+| RFC | Status | Subject |
+| --- | --- | --- |
+| [0001](0001-architecture.md) | Draft | Portable core, OpenCode integration and optional hosting services |
+
+Future subjects: configuration and trust, role selection, forge capabilities, review evidence, instruction discovery, measurement integrity, recovery, escalation and permission boundaries.
