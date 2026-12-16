@@ -1,0 +1,87 @@
+MaxiCrew Community License - Discussion Draft 0.1
+
+NOT IN FORCE. This document proposes future terms. It does not grant a
+license. The sections below would apply only to a release expressly
+designated by the copyright holders as covered by an adopted license.
+
+1. Definitions
+
+"Software" means the MaxiCrew code and accompanying materials identified
+as covered by these terms. It includes modified versions of those materials
+and excludes separately licensed third-party components.
+
+"You" means the individual or organization exercising the rights below.
+"Internal use" includes use by your employees and contractors for your
+organization's own work. It includes using the Software to create or
+maintain deliverables for paying clients.
+
+"Commercial offering" means a product or service supplied to third parties
+for payment or other commercial consideration, including a paid bundle.
+
+2. Proposed permission
+
+Subject to these conditions, each copyright holder grants you a worldwide,
+non-exclusive, royalty-free copyright license to use, reproduce, study and
+modify the Software, and to distribute it without charge under these terms.
+Internal use is permitted regardless of organization size or revenue.
+You may keep internal modifications private.
+
+You may sell your own work created with the Software, including applications
+and services. These terms do not apply to that work solely because you used
+the Software to produce it. Copies of the Software included in such work
+remain subject to these terms.
+
+You may charge for installation, training, configuration, consulting and
+support for a customer's own installation, provided the charge is for
+those services rather than for a copy of or hosted access to the Software.
+
+You may develop and sell independently authored extensions that use the
+Software's interfaces and do not redistribute the Software or a modified
+version as part of the commercial offering.
+
+3. Commercial uses requiring separate permission
+
+The permission in section 2 does not include:
+
+a. selling, licensing for a fee, or reselling the Software, including
+   modified, renamed or white-label versions;
+b. providing third parties with paid access to the Software as a hosted,
+   managed or network service;
+c. incorporating the Software into a commercial offering so that third
+   parties can use its agent coordination or workflow functionality,
+   including when no separate price is assigned to that functionality;
+d. using copyrighted portions of the Software to distribute or operate a
+   commercial substitute for the Software for third parties.
+
+These restrictions do not prohibit independent implementations that do
+not copy protected material from the Software. They do not restrict rights
+you already have under applicable law.
+
+4. Redistribution
+
+For permitted redistribution, retain copyright and attribution notices,
+include these terms, identify material changes and their dates, and make
+clear that unofficial versions are not endorsed by the original authors.
+Provide recipients the same permissions under these terms. Do not impose
+additional restrictions on their exercise of those permissions.
+
+5. Other rights
+
+No ownership is transferred. No trademark rights are granted except as
+necessary to identify the Software and preserve required notices. No
+express patent license is granted. Rights not granted are reserved.
+
+6. Termination
+
+If you violate these terms, your permissions terminate. They are reinstated
+if you cure a first violation within 30 days after receiving notice of it.
+Termination does not affect the rights of recipients who comply with these
+terms. Sections 5 and 7 survive termination.
+
+7. Warranty and liability
+
+To the extent permitted by law, the Software is supplied as is, without
+warranties of any kind, including merchantability, fitness for a particular
+purpose and non-infringement. To the extent permitted by law, the authors
+and copyright holders are not liable for claims or damages arising from
+the Software or its use.
