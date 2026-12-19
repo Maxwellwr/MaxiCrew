@@ -82,3 +82,15 @@ export function writeExecutable(path: string, content: string): void {
   writeFileSync(path, content, { mode: 0o755 });
   chmodSync(path, 0o755);
 }
+
+export function commitTestFile(
+  fixture: TestRepository,
+  worktree: string,
+  name: string,
+  content: string | Buffer,
+): string {
+  writeFileSync(join(worktree, name), content);
+  fixture.git(worktree, ["add", name]);
+  fixture.git(worktree, ["commit", "-m", `Synthetic ${name}`]);
+  return fixture.git(worktree, ["rev-parse", "HEAD"]).toString("utf8").trim();
+}

@@ -101,12 +101,103 @@ export class LocalGitWorktreeManager {
     return { ...owned };
   }
 
-  async collectDiff(_worktreePath: string): Promise<DiffResult> {
-    throw new GitError("not_implemented", "Not implemented");
+  async collectDiff(worktreePath: string): Promise<DiffResult> {
+    const owned = this.#requireOwned(worktreePath);
+    await this.#requireRegistration(owned);
+    const headRevision = await this.#head(owned.path);
+    const statusBefore = await this.#status(owned.path);
+    const result = await this.#runner({
+      cwd: owned.path,
+      args: [
+        "-c",
+        "core.fsmonitor=false",
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--binary",
+        "--full-index",
+        owned.baseRevision,
+        headRevision,
+      ],
+    });
+    const statusAfter = await this.#status(owned.path);
+    const finalHead = await this.#head(owned.path);
+    if (finalHead !== headRevision) {
+      throw new GitError("worktree_changed", "Worktree head changed during diff collection");
+    }
+
+    return {
+      worktreePath: owned.path,
+      baseRevision: owned.baseRevision,
+      headRevision,
+      patch: result.stdout,
+      clean: statusBefore.length === 0 && statusAfter.length === 0,
+    };
   }
 
-  async removeWorktree(_worktreePath: string): Promise<CleanupResult> {
-    throw new GitError("not_implemented", "Not implemented");
+  async removeWorktree(worktreePath: string): Promise<CleanupResult> {
+    const owned = this.#requireOwned(worktreePath);
+    const registration = await this.#requireRegistration(owned);
+    if (registration.branch !== owned.branch) {
+      throw new GitError("worktree_changed", "Worktree branch changed");
+    }
+    const headRevision = await this.#head(owned.path);
+    if ((await this.#status(owned.path)).length !== 0) {
+      throw new GitError("worktree_dirty", "Worktree has uncommitted files");
+    }
+
+    await this.#runner({
+      cwd: owned.repositoryRoot,
+      args: ["worktree", "remove", "--", owned.path],
+    });
+    this.#owned.delete(owned.path);
+    return {
+      worktreePath: owned.path,
+      branch: owned.branch,
+      headRevision,
+    };
+  }
+
+  #requireOwned(worktreePath: string): OwnedWorktree {
+    const owned = this.#owned.get(worktreePath);
+    if (!owned) {
+      throw new GitError("not_owned", "Worktree is not owned by this manager");
+    }
+    return owned;
+  }
+
+  async #requireRegistration(owned: OwnedWorktree) {
+    if (!existsSync(owned.path)) {
+      throw new GitError("worktree_missing", "Owned worktree path is missing");
+    }
+    const registrations = await this.listWorktrees(owned.repositoryRoot);
+    const registration = registrations.find((candidate) => candidate.path === owned.path);
+    if (!registration) {
+      throw new GitError("worktree_missing", "Owned worktree registration is missing");
+    }
+    return registration;
+  }
+
+  async #head(worktreePath: string): Promise<string> {
+    const result = await this.#runner({
+      cwd: worktreePath,
+      args: ["rev-parse", "HEAD"],
+    });
+    return result.stdout.toString("utf8").trim();
+  }
+
+  async #status(worktreePath: string): Promise<Buffer> {
+    const result = await this.#runner({
+      cwd: worktreePath,
+      args: [
+        "-c",
+        "core.fsmonitor=false",
+        "status",
+        "--porcelain=v1",
+        "-z",
+      ],
+    });
+    return result.stdout;
   }
 
   protected async listWorktrees(repositoryRoot: string) {
