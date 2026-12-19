@@ -1,4 +1,8 @@
-import type { Role, RoleAssignment } from "../../src/contracts";
+import type {
+  ImplementationCheck,
+  Role,
+  RoleAssignment,
+} from "../../src/contracts";
 import { TaskCoordinator } from "../../src/coordinator";
 import { InMemoryRuntime } from "./in-memory-runtime";
 
@@ -47,6 +51,7 @@ export function createHarness(options: {
 export async function completeSyntheticImplementation(
   harness: ReturnType<typeof createHarness>,
   headRevision = "head-1",
+  checks: readonly ImplementationCheck[] = [],
 ) {
   const running = await harness.coordinator.startImplementation(harness.taskId);
   const run = running.runs.at(-1);
@@ -57,6 +62,6 @@ export async function completeSyntheticImplementation(
     harness.taskId,
     run.id,
     headRevision,
-    [],
+    checks,
   );
 }

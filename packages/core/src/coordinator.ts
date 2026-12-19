@@ -212,26 +212,91 @@ export class TaskCoordinator {
     };
     record.reviewEvidence.push(evidence);
     record.currentReviewEvidenceId = evidence.id;
-    record.status = verdict === "approved"
-      ? "accepted"
-      : "implementation_required";
+    if (verdict === "approved") {
+      this.#applyApprovedReviewDecision(record);
+    } else {
+      record.status = "implementation_required";
+    }
     return this.getTask(taskId);
   }
 
-  reportChecks(_taskId: string, _checks: readonly CheckEvidence[]): TaskSnapshot {
-    throw new CoordinatorError("not_implemented", "Not implemented");
+  reportChecks(taskId: string, checks: readonly CheckEvidence[]): TaskSnapshot {
+    const record = this.#requireTask(taskId);
+    for (const check of checks) {
+      record.checkEvidence.push({ ...check });
+      record.currentCheckEvidenceIds[check.checkId] = check.id;
+    }
+
+    const review = record.reviewEvidence.find(
+      (evidence) => evidence.id === record.currentReviewEvidenceId,
+    );
+    if (review?.verdict === "approved") {
+      this.#applyApprovedReviewDecision(record);
+    }
+    return this.getTask(taskId);
   }
 
   recordHeadRevision(
-    _taskId: string,
-    _headRevision: string,
-    _authorAssignment: RoleAssignment,
+    taskId: string,
+    headRevision: string,
+    authorAssignment: RoleAssignment,
   ): TaskSnapshot {
-    throw new CoordinatorError("not_implemented", "Not implemented");
+    const record = this.#requireTask(taskId);
+    if (record.status === "implementation_running" || record.status === "review_running") {
+      throw new CoordinatorError(
+        "invalid_state",
+        "Cannot record an external head during an active run",
+      );
+    }
+    if (!headRevision.trim() || headRevision === record.currentHead) {
+      throw new CoordinatorError(
+        "invalid_input",
+        "An external head must be non-empty and different",
+      );
+    }
+
+    record.currentHead = headRevision;
+    record.implementationAssignments.push(authorAssignment);
+    record.currentReviewEvidenceId = null;
+    record.currentCheckEvidenceIds = {};
+    record.blockers = [];
+    record.status = "review_required";
+    return this.getTask(taskId);
   }
 
   getTask(taskId: string): TaskSnapshot {
     return this.#requireTask(taskId);
+  }
+
+  #applyApprovedReviewDecision(record: TaskRecord): void {
+    const currentEvidence = record.task.requiredChecks.map((checkId) => {
+      const evidenceId = record.currentCheckEvidenceIds[checkId];
+      return record.checkEvidence.find((evidence) => evidence.id === evidenceId);
+    });
+
+    const failed = record.task.requiredChecks.filter((checkId, index) =>
+      currentEvidence[index]?.status === "failed"
+    );
+    if (failed.length > 0) {
+      record.status = "implementation_required";
+      record.blockers = failed.map((checkId) => ({
+        code: "check_failed",
+        checkId,
+      }));
+      return;
+    }
+
+    const blockers: TaskRecord["blockers"] = [];
+    for (const [index, checkId] of record.task.requiredChecks.entries()) {
+      const evidence = currentEvidence[index];
+      if (!evidence) {
+        blockers.push({ code: "check_missing", checkId });
+      } else if (evidence.status === "unavailable") {
+        blockers.push({ code: "check_unavailable", checkId });
+      }
+    }
+    record.blockers = blockers;
+    record.status = blockers.length > 0 ? "paused" : "accepted";
   }
 
   #requireTask(taskId: string): TaskRecord {
