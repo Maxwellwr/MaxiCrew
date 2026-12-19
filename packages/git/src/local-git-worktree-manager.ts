@@ -1,7 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { devNull } from "node:os";
-import { isAbsolute, join } from "node:path";
+import {
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import type {
   CleanupResult,
   CreateWorktreeInput,
@@ -62,8 +69,8 @@ export class LocalGitWorktreeManager {
       });
     }
 
-    mkdirSync(input.worktreesRoot, { recursive: true });
-    const root = realpathSync(input.worktreesRoot);
+    const root = await this.#validateWorktreesRoot(input.worktreesRoot, repositoryRoot);
+    mkdirSync(root, { recursive: true });
     const id = this.#idGenerator();
     if (!id.trim()) {
       throw new GitError("invalid_input", "Generated worktree ID must not be empty");
@@ -156,6 +163,54 @@ export class LocalGitWorktreeManager {
       branch: owned.branch,
       headRevision,
     };
+  }
+
+  async #validateWorktreesRoot(
+    inputRoot: string,
+    repositoryRoot: string,
+  ): Promise<string> {
+    let ancestor = inputRoot;
+    while (!existsSync(ancestor)) {
+      const parent = dirname(ancestor);
+      if (parent === ancestor) {
+        throw new GitError("invalid_input", "Worktrees root has no existing ancestor");
+      }
+      ancestor = parent;
+    }
+    const canonicalAncestor = realpathSync(ancestor);
+    const root = resolve(canonicalAncestor, relative(ancestor, inputRoot));
+    const registrations = await this.listWorktrees(repositoryRoot);
+    const checkouts = [
+      repositoryRoot,
+      ...registrations.map((registration) => registration.path),
+    ];
+    if (checkouts.some((checkout) => this.#isSameOrInside(checkout, root))) {
+      throw new GitError(
+        "invalid_input",
+        "Worktrees root must not nest inside a Git checkout",
+      );
+    }
+
+    try {
+      await this.#runner({
+        cwd: canonicalAncestor,
+        args: ["rev-parse", "--show-toplevel"],
+      });
+      throw new GitError(
+        "invalid_input",
+        "Worktrees root must not belong to another Git worktree",
+      );
+    } catch (error) {
+      if (error instanceof GitError && error.code === "invalid_input") {
+        throw error;
+      }
+    }
+    return root;
+  }
+
+  #isSameOrInside(parent: string, child: string): boolean {
+    const path = relative(parent, child);
+    return path === "" || (!path.startsWith(`..${sep}`) && path !== ".." && !isAbsolute(path));
   }
 
   #requireOwned(worktreePath: string): OwnedWorktree {
