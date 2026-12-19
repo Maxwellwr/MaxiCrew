@@ -1,6 +1,6 @@
 # Working on MaxiCrew
 
-MaxiCrew is in design. Start with `README.md`, `docs/roadmap.md` and the relevant RFC. Describe proposals as proposals. There are no install, build or test scripts yet.
+MaxiCrew is in design. Start with `README.md`, `docs/roadmap.md` and the relevant RFC. Describe proposals as proposals. After `npm ci`, run `npm run typecheck` and `npm test`; use `npm run test:offline` to run the tests with npm offline mode enabled. There is no production build or release yet.
 
 - Use English for project files, commits, issues and pull requests. Follow the user's language in conversation.
 - Keep core contracts independent of the runtime, Git host, credentials, model names and project domain. Plain Git without a remote is a supported target.
