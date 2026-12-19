@@ -39,15 +39,31 @@ export class TaskCoordinator {
   }) {
     this.#runtime = options.runtime;
     this.#roles = [...options.roles];
+    this.#validateAssignments(options.assignments);
     this.#assignments = [...options.assignments];
   }
 
   createTask(input: CreateTaskInput): TaskSnapshot {
+    const requiredChecks = input.requiredChecks ?? [];
+    if (
+      !input.id.trim()
+      || !input.baseRevision.trim()
+      || input.acceptanceCriteria.length === 0
+      || input.acceptanceCriteria.some((criterion) => !criterion.trim())
+      || requiredChecks.some((checkId) => !checkId.trim())
+      || new Set(requiredChecks).size !== requiredChecks.length
+    ) {
+      throw new CoordinatorError("invalid_input", "Invalid task definition");
+    }
+    if (this.#tasks.has(input.id)) {
+      throw new CoordinatorError("duplicate_task", `Duplicate task: ${input.id}`);
+    }
+
     const task = {
       id: input.id,
       acceptanceCriteria: [...input.acceptanceCriteria],
       baseRevision: input.baseRevision,
-      requiredChecks: [...(input.requiredChecks ?? [])],
+      requiredChecks: [...requiredChecks],
       reviewPolicy: {
         requireDistinctModelFamily:
           input.reviewPolicy?.requireDistinctModelFamily ?? false,
@@ -70,11 +86,18 @@ export class TaskCoordinator {
   }
 
   replaceRoleAssignments(assignments: readonly RoleAssignment[]): void {
+    this.#validateAssignments(assignments);
     this.#assignments = [...assignments];
   }
 
   async startImplementation(taskId: string): Promise<TaskSnapshot> {
     const record = this.#requireTask(taskId);
+    if (record.status !== "implementation_required") {
+      throw new CoordinatorError(
+        "invalid_state",
+        `Cannot start implementation from ${record.status}`,
+      );
+    }
     const assignment = this.#assignments.find((candidate) =>
       this.#roleHasResponsibility(candidate.roleId, "implementation"),
     );
@@ -96,6 +119,9 @@ export class TaskCoordinator {
       startRevision: record.currentHead,
     };
     const handle = await this.#runtime.startRun(request);
+    if (this.#hasRun(handle.id)) {
+      throw new CoordinatorError("duplicate_run", `Duplicate run: ${handle.id}`);
+    }
     record.runs.push({
       id: handle.id,
       taskId,
@@ -116,9 +142,24 @@ export class TaskCoordinator {
     checks: readonly ImplementationCheck[],
   ): TaskSnapshot {
     const record = this.#requireTask(taskId);
-    const run = record.runs.find((candidate) => candidate.id === runId);
-    if (!run) {
-      throw new CoordinatorError("run_not_found", `Unknown run: ${runId}`);
+    const run = this.#requireRun(record, runId);
+    if (run.stage === "review") {
+      throw new CoordinatorError("run_mismatch", `Run ${runId} is not an implementation run`);
+    }
+    if (record.status !== "implementation_running" || run.status !== "running") {
+      throw new CoordinatorError(
+        "invalid_state",
+        `Cannot complete implementation from ${record.status}`,
+      );
+    }
+    if (!headRevision.trim()) {
+      throw new CoordinatorError("invalid_input", "A head revision is required");
+    }
+    if (
+      checks.some((check) => !check.checkId.trim())
+      || new Set(checks.map((check) => check.checkId)).size !== checks.length
+    ) {
+      throw new CoordinatorError("invalid_input", "Invalid implementation checks");
     }
 
     run.status = "completed";
@@ -147,6 +188,15 @@ export class TaskCoordinator {
 
   async requestReview(taskId: string): Promise<TaskSnapshot> {
     const record = this.#requireTask(taskId);
+    const reviewerPaused = record.status === "paused"
+      && record.blockers.length === 1
+      && record.blockers[0]?.code === "reviewer_unavailable";
+    if (record.status !== "review_required" && !reviewerPaused) {
+      throw new CoordinatorError(
+        "invalid_state",
+        `Cannot request review from ${record.status}`,
+      );
+    }
     const assignment = this.#assignments.find((candidate) => {
       if (!this.#roleHasResponsibility(candidate.roleId, "review")) {
         return false;
@@ -166,7 +216,6 @@ export class TaskCoordinator {
       return this.getTask(taskId);
     }
 
-    record.blockers = [];
     const request: StartRunRequest = {
       task: record.task,
       assignment,
@@ -175,6 +224,10 @@ export class TaskCoordinator {
       startRevision: record.currentHead,
     };
     const handle = await this.#runtime.startRun(request);
+    if (this.#hasRun(handle.id)) {
+      throw new CoordinatorError("duplicate_run", `Duplicate run: ${handle.id}`);
+    }
+    record.blockers = [];
     record.runs.push({
       id: handle.id,
       taskId,
@@ -195,9 +248,15 @@ export class TaskCoordinator {
     findings: readonly string[],
   ): TaskSnapshot {
     const record = this.#requireTask(taskId);
-    const run = record.runs.find((candidate) => candidate.id === runId);
-    if (!run) {
-      throw new CoordinatorError("run_not_found", `Unknown run: ${runId}`);
+    const run = this.#requireRun(record, runId);
+    if (run.stage !== "review") {
+      throw new CoordinatorError("run_mismatch", `Run ${runId} is not a review run`);
+    }
+    if (record.status !== "review_running" || run.status !== "running") {
+      throw new CoordinatorError(
+        "invalid_state",
+        `Cannot complete review from ${record.status}`,
+      );
     }
 
     run.status = "completed";
@@ -222,6 +281,41 @@ export class TaskCoordinator {
 
   reportChecks(taskId: string, checks: readonly CheckEvidence[]): TaskSnapshot {
     const record = this.#requireTask(taskId);
+    if (
+      record.status !== "review_required"
+      && record.status !== "paused"
+      && record.status !== "accepted"
+    ) {
+      throw new CoordinatorError(
+        "invalid_state",
+        `Cannot report checks from ${record.status}`,
+      );
+    }
+    if (new Set(checks.map((check) => check.checkId)).size !== checks.length) {
+      throw new CoordinatorError("invalid_input", "Duplicate checks in report");
+    }
+    for (const check of checks) {
+      if (!check.id.trim() || !check.checkId.trim() || !check.sourceRunId.trim()) {
+        throw new CoordinatorError("invalid_input", "Invalid check evidence");
+      }
+      if (
+        check.taskId !== taskId
+        || check.baseRevision !== record.task.baseRevision
+        || check.headRevision !== record.currentHead
+      ) {
+        throw new CoordinatorError(
+          "evidence_mismatch",
+          "Check evidence does not match the current task revision",
+        );
+      }
+      if (record.checkEvidence.some((evidence) => evidence.id === check.id)) {
+        throw new CoordinatorError(
+          "duplicate_evidence",
+          `Duplicate evidence: ${check.id}`,
+        );
+      }
+    }
+
     for (const check of checks) {
       record.checkEvidence.push({ ...check });
       record.currentCheckEvidenceIds[check.checkId] = check.id;
@@ -265,7 +359,8 @@ export class TaskCoordinator {
   }
 
   getTask(taskId: string): TaskSnapshot {
-    return this.#requireTask(taskId);
+    const { implementationAssignments: _internal, ...snapshot } = this.#requireTask(taskId);
+    return structuredClone(snapshot);
   }
 
   #applyApprovedReviewDecision(record: TaskRecord): void {
@@ -305,6 +400,41 @@ export class TaskCoordinator {
       throw new CoordinatorError("task_not_found", `Unknown task: ${taskId}`);
     }
     return record;
+  }
+
+  #requireRun(record: TaskRecord, runId: string): Run {
+    const run = record.runs.find((candidate) => candidate.id === runId);
+    if (run) {
+      return run;
+    }
+    for (const candidate of this.#tasks.values()) {
+      if (candidate.runs.some((run) => run.id === runId)) {
+        throw new CoordinatorError(
+          "run_mismatch",
+          `Run ${runId} belongs to another task`,
+        );
+      }
+    }
+    throw new CoordinatorError("run_not_found", `Unknown run: ${runId}`);
+  }
+
+  #hasRun(runId: string): boolean {
+    return [...this.#tasks.values()].some((record) =>
+      record.runs.some((run) => run.id === runId)
+    );
+  }
+
+  #validateAssignments(assignments: readonly RoleAssignment[]): void {
+    for (const assignment of assignments) {
+      if (
+        !assignment.roleId.trim()
+        || !assignment.actorId.trim()
+        || !assignment.modelFamily.trim()
+        || !this.#roles.some((role) => role.id === assignment.roleId)
+      ) {
+        throw new CoordinatorError("invalid_input", "Invalid role assignment");
+      }
+    }
   }
 
   #roleHasResponsibility(
