@@ -69,8 +69,8 @@ export class TaskCoordinator {
     return this.getTask(task.id);
   }
 
-  replaceRoleAssignments(_assignments: readonly RoleAssignment[]): void {
-    throw new CoordinatorError("not_implemented", "Not implemented");
+  replaceRoleAssignments(assignments: readonly RoleAssignment[]): void {
+    this.#assignments = [...assignments];
   }
 
   async startImplementation(taskId: string): Promise<TaskSnapshot> {
@@ -147,16 +147,26 @@ export class TaskCoordinator {
 
   async requestReview(taskId: string): Promise<TaskSnapshot> {
     const record = this.#requireTask(taskId);
-    const assignment = this.#assignments.find((candidate) =>
-      this.#roleHasResponsibility(candidate.roleId, "review"),
-    );
-    if (!assignment) {
-      throw new CoordinatorError(
-        "reviewer_unavailable",
-        "No review assignment is available",
+    const assignment = this.#assignments.find((candidate) => {
+      if (!this.#roleHasResponsibility(candidate.roleId, "review")) {
+        return false;
+      }
+      const independentActor = record.implementationAssignments.every(
+        (implementation) => implementation.actorId !== candidate.actorId,
       );
+      const independentFamily = !record.task.reviewPolicy.requireDistinctModelFamily
+        || record.implementationAssignments.every(
+          (implementation) => implementation.modelFamily !== candidate.modelFamily,
+        );
+      return independentActor && independentFamily;
+    });
+    if (!assignment) {
+      record.status = "paused";
+      record.blockers = [{ code: "reviewer_unavailable" }];
+      return this.getTask(taskId);
     }
 
+    record.blockers = [];
     const request: StartRunRequest = {
       task: record.task,
       assignment,

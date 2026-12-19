@@ -43,3 +43,20 @@ export function createHarness(options: {
 
   return { coordinator, runtime, taskId: "task-1" };
 }
+
+export async function completeSyntheticImplementation(
+  harness: ReturnType<typeof createHarness>,
+  headRevision = "head-1",
+) {
+  const running = await harness.coordinator.startImplementation(harness.taskId);
+  const run = running.runs.at(-1);
+  if (!run) {
+    throw new Error("Synthetic implementation run was not started");
+  }
+  return harness.coordinator.completeImplementation(
+    harness.taskId,
+    run.id,
+    headRevision,
+    [],
+  );
+}
