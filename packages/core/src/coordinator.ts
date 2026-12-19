@@ -2,22 +2,33 @@ import type {
   CheckEvidence,
   CreateTaskInput,
   ImplementationCheck,
+  ReviewEvidence,
   ReviewVerdict,
   Role,
   RoleAssignment,
   Run,
+  RunStage,
+  Task,
+  TaskBlocker,
   TaskSnapshot,
+  TaskStatus,
 } from "./contracts";
 import type { RuntimePort, StartRunRequest } from "./runtime";
 
-interface TaskRecord extends TaskSnapshot {
+interface TaskRecord {
+  task: Task;
+  status: TaskStatus;
+  currentHead: string;
   runs: Run[];
   checkEvidence: CheckEvidence[];
-  reviewEvidence: import("./contracts").ReviewEvidence[];
-  currentCheckEvidenceIds: Record<string, string>;
-  blockers: import("./contracts").TaskBlocker[];
+  reviewEvidence: ReviewEvidence[];
+  currentReviewEvidenceId: string | null;
+  currentCheckEvidenceIds: Map<string, string>;
+  blockers: TaskBlocker[];
   implementationAssignments: RoleAssignment[];
 }
+
+const checkStatuses = new Set(["passed", "failed", "unavailable"]);
 
 export class CoordinatorError extends Error {
   constructor(readonly code: string, message: string) {
@@ -38,9 +49,9 @@ export class TaskCoordinator {
     assignments: readonly RoleAssignment[];
   }) {
     this.#runtime = options.runtime;
-    this.#roles = [...options.roles];
+    this.#roles = options.roles.map((role) => ({ ...role }));
     this.#validateAssignments(options.assignments);
-    this.#assignments = [...options.assignments];
+    this.#assignments = this.#cloneAssignments(options.assignments);
   }
 
   createTask(input: CreateTaskInput): TaskSnapshot {
@@ -59,7 +70,7 @@ export class TaskCoordinator {
       throw new CoordinatorError("duplicate_task", `Duplicate task: ${input.id}`);
     }
 
-    const task = {
+    const task: Task = {
       id: input.id,
       acceptanceCriteria: [...input.acceptanceCriteria],
       baseRevision: input.baseRevision,
@@ -78,7 +89,7 @@ export class TaskCoordinator {
       checkEvidence: [],
       reviewEvidence: [],
       currentReviewEvidenceId: null,
-      currentCheckEvidenceIds: {},
+      currentCheckEvidenceIds: new Map(),
       blockers: [],
       implementationAssignments: [],
     });
@@ -87,10 +98,10 @@ export class TaskCoordinator {
 
   replaceRoleAssignments(assignments: readonly RoleAssignment[]): void {
     this.#validateAssignments(assignments);
-    this.#assignments = [...assignments];
+    this.#assignments = this.#cloneAssignments(assignments);
   }
 
-  async startImplementation(taskId: string): Promise<TaskSnapshot> {
+  startImplementation(taskId: string): Promise<TaskSnapshot> {
     const record = this.#requireTask(taskId);
     if (record.status !== "implementation_required") {
       throw new CoordinatorError(
@@ -111,28 +122,7 @@ export class TaskCoordinator {
     const stage = record.runs.some((run) => run.stage !== "review")
       ? "repair"
       : "implementation";
-    const request: StartRunRequest = {
-      task: record.task,
-      assignment,
-      stage,
-      baseRevision: record.task.baseRevision,
-      startRevision: record.currentHead,
-    };
-    const handle = await this.#runtime.startRun(request);
-    if (this.#hasRun(handle.id)) {
-      throw new CoordinatorError("duplicate_run", `Duplicate run: ${handle.id}`);
-    }
-    record.runs.push({
-      id: handle.id,
-      taskId,
-      assignment,
-      stage,
-      baseRevision: record.task.baseRevision,
-      startRevision: record.currentHead,
-      status: "running",
-    });
-    record.status = "implementation_running";
-    return this.getTask(taskId);
+    return this.#startRun(record, assignment, stage);
   }
 
   completeImplementation(
@@ -144,7 +134,10 @@ export class TaskCoordinator {
     const record = this.#requireTask(taskId);
     const run = this.#requireRun(record, runId);
     if (run.stage === "review") {
-      throw new CoordinatorError("run_mismatch", `Run ${runId} is not an implementation run`);
+      throw new CoordinatorError(
+        "run_mismatch",
+        `Run ${runId} is not an implementation run`,
+      );
     }
     if (record.status !== "implementation_running" || run.status !== "running") {
       throw new CoordinatorError(
@@ -156,37 +149,41 @@ export class TaskCoordinator {
       throw new CoordinatorError("invalid_input", "A head revision is required");
     }
     if (
-      checks.some((check) => !check.checkId.trim())
+      checks.some((check) =>
+        !check.checkId.trim() || !checkStatuses.has(check.status)
+      )
       || new Set(checks.map((check) => check.checkId)).size !== checks.length
     ) {
       throw new CoordinatorError("invalid_input", "Invalid implementation checks");
     }
 
+    const evidence = checks.map<CheckEvidence>((check) => ({
+      id: `check:${runId}:${check.checkId}`,
+      checkId: check.checkId,
+      sourceRunId: runId,
+      taskId,
+      baseRevision: record.task.baseRevision,
+      headRevision,
+      status: check.status,
+    }));
+    this.#validateNewEvidenceIds(record, evidence.map((item) => item.id));
+
     run.status = "completed";
     record.currentHead = headRevision;
     record.status = "review_required";
     record.currentReviewEvidenceId = null;
-    record.currentCheckEvidenceIds = {};
+    record.currentCheckEvidenceIds.clear();
     record.blockers = [];
-    record.implementationAssignments.push(run.assignment);
+    record.implementationAssignments.push({ ...run.assignment });
 
-    for (const check of checks) {
-      const evidence: CheckEvidence = {
-        id: `check:${runId}:${check.checkId}`,
-        checkId: check.checkId,
-        sourceRunId: runId,
-        taskId,
-        baseRevision: record.task.baseRevision,
-        headRevision,
-        status: check.status,
-      };
-      record.checkEvidence.push(evidence);
-      record.currentCheckEvidenceIds[check.checkId] = evidence.id;
+    for (const item of evidence) {
+      record.checkEvidence.push(item);
+      record.currentCheckEvidenceIds.set(item.checkId, item.id);
     }
     return this.getTask(taskId);
   }
 
-  async requestReview(taskId: string): Promise<TaskSnapshot> {
+  requestReview(taskId: string): Promise<TaskSnapshot> {
     const record = this.#requireTask(taskId);
     const reviewerPaused = record.status === "paused"
       && record.blockers.length === 1
@@ -213,32 +210,10 @@ export class TaskCoordinator {
     if (!assignment) {
       record.status = "paused";
       record.blockers = [{ code: "reviewer_unavailable" }];
-      return this.getTask(taskId);
+      return Promise.resolve(this.getTask(taskId));
     }
 
-    const request: StartRunRequest = {
-      task: record.task,
-      assignment,
-      stage: "review",
-      baseRevision: record.task.baseRevision,
-      startRevision: record.currentHead,
-    };
-    const handle = await this.#runtime.startRun(request);
-    if (this.#hasRun(handle.id)) {
-      throw new CoordinatorError("duplicate_run", `Duplicate run: ${handle.id}`);
-    }
-    record.blockers = [];
-    record.runs.push({
-      id: handle.id,
-      taskId,
-      assignment,
-      stage: "review",
-      baseRevision: record.task.baseRevision,
-      startRevision: record.currentHead,
-      status: "running",
-    });
-    record.status = "review_running";
-    return this.getTask(taskId);
+    return this.#startRun(record, assignment, "review");
   }
 
   completeReview(
@@ -250,7 +225,10 @@ export class TaskCoordinator {
     const record = this.#requireTask(taskId);
     const run = this.#requireRun(record, runId);
     if (run.stage !== "review") {
-      throw new CoordinatorError("run_mismatch", `Run ${runId} is not a review run`);
+      throw new CoordinatorError(
+        "run_mismatch",
+        `Run ${runId} is not a review run`,
+      );
     }
     if (record.status !== "review_running" || run.status !== "running") {
       throw new CoordinatorError(
@@ -258,9 +236,18 @@ export class TaskCoordinator {
         `Cannot complete review from ${record.status}`,
       );
     }
+    if (
+      run.baseRevision !== record.task.baseRevision
+      || run.startRevision !== record.currentHead
+    ) {
+      throw new CoordinatorError(
+        "revision_mismatch",
+        "A review cannot authorize a different revision",
+      );
+    }
 
     run.status = "completed";
-    const evidence = {
+    const evidence: ReviewEvidence = {
       id: `review:${runId}`,
       runId,
       taskId,
@@ -281,21 +268,43 @@ export class TaskCoordinator {
 
   reportChecks(taskId: string, checks: readonly CheckEvidence[]): TaskSnapshot {
     const record = this.#requireTask(taskId);
+    const currentReview = this.#currentReview(record);
+    const failedCheckRecovery = record.status === "implementation_required"
+      && currentReview?.verdict === "approved";
     if (
       record.status !== "review_required"
       && record.status !== "paused"
       && record.status !== "accepted"
+      && !failedCheckRecovery
     ) {
       throw new CoordinatorError(
         "invalid_state",
         `Cannot report checks from ${record.status}`,
       );
     }
-    if (new Set(checks.map((check) => check.checkId)).size !== checks.length) {
-      throw new CoordinatorError("invalid_input", "Duplicate checks in report");
+    if (
+      new Set(checks.map((check) => check.checkId)).size !== checks.length
+      || new Set(checks.map((check) => check.id)).size !== checks.length
+    ) {
+      throw new CoordinatorError("invalid_input", "Duplicate checks or evidence IDs");
     }
-    for (const check of checks) {
-      if (!check.id.trim() || !check.checkId.trim() || !check.sourceRunId.trim()) {
+
+    const materialized = checks.map<CheckEvidence>((check) => ({
+      id: check.id,
+      checkId: check.checkId,
+      sourceRunId: check.sourceRunId,
+      taskId: check.taskId,
+      baseRevision: check.baseRevision,
+      headRevision: check.headRevision,
+      status: check.status,
+    }));
+    for (const check of materialized) {
+      if (
+        !check.id.trim()
+        || !check.checkId.trim()
+        || !check.sourceRunId.trim()
+        || !checkStatuses.has(check.status)
+      ) {
         throw new CoordinatorError("invalid_input", "Invalid check evidence");
       }
       if (
@@ -308,23 +317,15 @@ export class TaskCoordinator {
           "Check evidence does not match the current task revision",
         );
       }
-      if (record.checkEvidence.some((evidence) => evidence.id === check.id)) {
-        throw new CoordinatorError(
-          "duplicate_evidence",
-          `Duplicate evidence: ${check.id}`,
-        );
-      }
+    }
+    this.#validateNewEvidenceIds(record, materialized.map((item) => item.id));
+
+    for (const check of materialized) {
+      record.checkEvidence.push(check);
+      record.currentCheckEvidenceIds.set(check.checkId, check.id);
     }
 
-    for (const check of checks) {
-      record.checkEvidence.push({ ...check });
-      record.currentCheckEvidenceIds[check.checkId] = check.id;
-    }
-
-    const review = record.reviewEvidence.find(
-      (evidence) => evidence.id === record.currentReviewEvidenceId,
-    );
-    if (review?.verdict === "approved") {
+    if (currentReview?.verdict === "approved") {
       this.#applyApprovedReviewDecision(record);
     }
     return this.getTask(taskId);
@@ -348,27 +349,99 @@ export class TaskCoordinator {
         "An external head must be non-empty and different",
       );
     }
+    if (
+      !authorAssignment
+      || !authorAssignment.roleId.trim()
+      || !authorAssignment.actorId.trim()
+      || !authorAssignment.modelFamily.trim()
+      || !this.#roleHasResponsibility(authorAssignment.roleId, "implementation")
+    ) {
+      throw new CoordinatorError(
+        "invalid_input",
+        "A valid implementation author assignment is required",
+      );
+    }
 
     record.currentHead = headRevision;
-    record.implementationAssignments.push(authorAssignment);
+    record.implementationAssignments.push({ ...authorAssignment });
     record.currentReviewEvidenceId = null;
-    record.currentCheckEvidenceIds = {};
+    record.currentCheckEvidenceIds.clear();
     record.blockers = [];
     record.status = "review_required";
     return this.getTask(taskId);
   }
 
   getTask(taskId: string): TaskSnapshot {
-    const { implementationAssignments: _internal, ...snapshot } = this.#requireTask(taskId);
+    const record = this.#requireTask(taskId);
+    const snapshot: TaskSnapshot = {
+      task: record.task,
+      status: record.status,
+      currentHead: record.currentHead,
+      runs: record.runs,
+      checkEvidence: record.checkEvidence,
+      reviewEvidence: record.reviewEvidence,
+      currentReviewEvidenceId: record.currentReviewEvidenceId,
+      currentCheckEvidenceIds: Object.fromEntries(record.currentCheckEvidenceIds),
+      blockers: record.blockers,
+    };
     return structuredClone(snapshot);
   }
 
-  #applyApprovedReviewDecision(record: TaskRecord): void {
-    const currentEvidence = record.task.requiredChecks.map((checkId) => {
-      const evidenceId = record.currentCheckEvidenceIds[checkId];
-      return record.checkEvidence.find((evidence) => evidence.id === evidenceId);
-    });
+  async #startRun(
+    record: TaskRecord,
+    assignment: RoleAssignment,
+    stage: RunStage,
+  ): Promise<TaskSnapshot> {
+    const taskId = record.task.id;
+    const baseRevision = record.task.baseRevision;
+    const startRevision = record.currentHead;
+    const previousStatus = record.status;
+    const previousBlockers = structuredClone(record.blockers);
+    const request: StartRunRequest = {
+      task: structuredClone(record.task),
+      assignment: { ...assignment },
+      stage,
+      baseRevision,
+      startRevision,
+    };
 
+    record.status = stage === "review"
+      ? "review_running"
+      : "implementation_running";
+    try {
+      const handle = await this.#runtime.startRun(request);
+      if (!handle || typeof handle.id !== "string" || !handle.id.trim()) {
+        throw new CoordinatorError(
+          "invalid_handle",
+          "The runtime returned an empty run handle",
+        );
+      }
+      if (this.#hasRun(handle.id)) {
+        throw new CoordinatorError("duplicate_run", `Duplicate run: ${handle.id}`);
+      }
+
+      record.runs.push({
+        id: handle.id,
+        taskId,
+        assignment: { ...assignment },
+        stage,
+        baseRevision,
+        startRevision,
+        status: "running",
+      });
+      record.blockers = [];
+      return this.getTask(taskId);
+    } catch (error) {
+      record.status = previousStatus;
+      record.blockers = previousBlockers;
+      throw error;
+    }
+  }
+
+  #applyApprovedReviewDecision(record: TaskRecord): void {
+    const currentEvidence = record.task.requiredChecks.map((checkId) =>
+      this.#currentCheck(record, checkId)
+    );
     const failed = record.task.requiredChecks.filter((checkId, index) =>
       currentEvidence[index]?.status === "failed"
     );
@@ -381,7 +454,7 @@ export class TaskCoordinator {
       return;
     }
 
-    const blockers: TaskRecord["blockers"] = [];
+    const blockers: TaskBlocker[] = [];
     for (const [index, checkId] of record.task.requiredChecks.entries()) {
       const evidence = currentEvidence[index];
       if (!evidence) {
@@ -391,7 +464,31 @@ export class TaskCoordinator {
       }
     }
     record.blockers = blockers;
-    record.status = blockers.length > 0 ? "paused" : "accepted";
+    const allPassed = record.task.requiredChecks.every((checkId, index) =>
+      currentEvidence[index]?.checkId === checkId
+      && currentEvidence[index]?.status === "passed"
+    );
+    record.status = blockers.length === 0 && allPassed ? "accepted" : "paused";
+  }
+
+  #currentReview(record: TaskRecord): ReviewEvidence | undefined {
+    return record.reviewEvidence.find((evidence) =>
+      evidence.id === record.currentReviewEvidenceId
+      && evidence.taskId === record.task.id
+      && evidence.baseRevision === record.task.baseRevision
+      && evidence.headRevision === record.currentHead
+    );
+  }
+
+  #currentCheck(record: TaskRecord, checkId: string): CheckEvidence | undefined {
+    const evidenceId = record.currentCheckEvidenceIds.get(checkId);
+    return record.checkEvidence.find((evidence) =>
+      evidence.id === evidenceId
+      && evidence.checkId === checkId
+      && evidence.taskId === record.task.id
+      && evidence.baseRevision === record.task.baseRevision
+      && evidence.headRevision === record.currentHead
+    );
   }
 
   #requireTask(taskId: string): TaskRecord {
@@ -424,6 +521,17 @@ export class TaskCoordinator {
     );
   }
 
+  #validateNewEvidenceIds(record: TaskRecord, ids: readonly string[]): void {
+    for (const id of ids) {
+      if (record.checkEvidence.some((evidence) => evidence.id === id)) {
+        throw new CoordinatorError(
+          "duplicate_evidence",
+          `Duplicate evidence: ${id}`,
+        );
+      }
+    }
+  }
+
   #validateAssignments(assignments: readonly RoleAssignment[]): void {
     for (const assignment of assignments) {
       if (
@@ -435,6 +543,10 @@ export class TaskCoordinator {
         throw new CoordinatorError("invalid_input", "Invalid role assignment");
       }
     }
+  }
+
+  #cloneAssignments(assignments: readonly RoleAssignment[]): RoleAssignment[] {
+    return assignments.map((assignment) => ({ ...assignment }));
   }
 
   #roleHasResponsibility(
