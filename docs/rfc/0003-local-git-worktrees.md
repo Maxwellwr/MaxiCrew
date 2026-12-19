@@ -48,7 +48,9 @@ Given a repository with no remotes and pinned commit `B`, two calls for the same
 
 - Use existing TypeScript, Vitest and Node.js 24/26. Add no dependencies.
 - Keep root and all packages private; do not publish.
-- Use `spawn` with argument arrays and `shell: false`. Set `GIT_TERMINAL_PROMPT=0` in adapter subprocesses.
+- Support Linux in this increment and keep the existing `ubuntu-latest` CI. macOS and Windows remain unverified rather than silently supported.
+- Require the literal `trust: "trusted"` before any repository Git command. The caller explicitly trusts repository-controlled checkout content; this is not permission to run project checks or plugins.
+- Use `spawn` with argument arrays and `shell: false`. Remove inherited `GIT_*` environment variables, disable system/global Git configuration, set `GIT_TERMINAL_PROMPT=0`, and suppress hooks, fsmonitor, external diff and textconv helpers. Local repository configuration is otherwise read only for explicitly trusted repositories.
 - Tests use temporary directories, synthetic local user configuration and no remote.
 - Do not add `docs/superpowers` files. The implementation plan and ledger remain local.
 - Report local and hosted verification separately; independent review remains required.
@@ -75,6 +77,7 @@ interface CreateWorktreeInput {
   worktreesRoot: string;
   taskId: string;
   baseRevision: string;
+  trust: "trusted";
 }
 
 interface OwnedWorktree {
@@ -88,7 +91,7 @@ interface DiffResult {
   worktreePath: string;
   baseRevision: string;
   headRevision: string;
-  patch: string;
+  patch: Buffer;
   clean: boolean;
 }
 
@@ -99,15 +102,22 @@ interface CleanupResult {
 }
 ```
 
-`LocalGitWorktreeManager` exposes asynchronous `createWorktree(input)`, `collectDiff(worktreePath)` and `removeWorktree(worktreePath)`. Results and error messages contain no credentials. Stable adapter errors expose a code such as `invalid_input`, `invalid_base`, `not_owned`, `worktree_missing`, `worktree_dirty`, `worktree_changed` or `git_failed`.
+`LocalGitWorktreeManager` exposes asynchronous `createWorktree(input)`, `collectDiff(worktreePath)` and `removeWorktree(worktreePath)`. Results and error messages contain no credentials. Stable adapter errors expose a code such as `invalid_input`, `invalid_trust`, `invalid_base`, `not_owned`, `worktree_missing`, `worktree_dirty`, `worktree_changed` or `git_failed`.
+
+## Repository trust and subprocess behavior
+
+Missing or different trust is rejected with `invalid_trust` before spawning Git. Trusted checkout creation suppresses known checkout hooks with an empty `core.hooksPath`, but repository-defined checkout filters remain the caller's explicit trust responsibility. Status and diff commands disable fsmonitor and external diff/textconv execution.
+
+Every subprocess receives a copied environment without inherited `GIT_*` variables, plus `GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=os.devNull` and `GIT_TERMINAL_PROMPT=0`. Direct built-in command names, absolute paths and `--end-of-options` where supported prevent aliases and option injection. No command is interpolated through a shell.
 
 ## Repository and creation behavior
 
-1. Resolve `repositoryPath` through `git rev-parse --show-toplevel`, then canonicalize the repository root. A missing or non-repository path is rejected.
+1. Require trust, then resolve `repositoryPath` through `git rev-parse --show-toplevel` and canonicalize the repository root. A missing or non-repository path is rejected.
 2. Resolve `baseRevision` once with `git rev-parse --verify --end-of-options <revision>^{commit}`. Store the returned full SHA, not a movable ref, as the base.
 3. Require non-empty task and root identifiers. Sanitize the task only for branch/path readability; uniqueness comes from `crypto.randomUUID`, not from sanitization.
-4. Require an explicit `worktreesRoot`. Create its parent hierarchy, reject an already existing destination, and generate both branch and path with the same UUID.
-5. Run `git worktree add -b <branch> <path> <full-base-sha>`. Only a successful call records ownership. A failed call leaves any partial branch or path untouched for diagnosis; it is not automatically force-cleaned or adopted.
+4. Require `worktreesRoot` to be absolute. Resolve symlinks through the nearest existing ancestor before creating directories. The root must not equal or nest inside the selected repository or any of its registered worktrees, and its nearest existing ancestor must not belong to another Git worktree. This prevents creation from dirtying or nesting inside a checkout. Relative paths are rejected rather than resolved against ambient `process.cwd()`.
+5. Create the canonical root hierarchy, reject an already existing destination, and generate both branch and path with the same UUID. Absolute generated paths cannot be mistaken for Git options.
+6. Run `git worktree add -b <branch> <path> <full-base-sha>`. Only a successful call records ownership. A failed call leaves any partial branch or path untouched for diagnosis; it is not automatically force-cleaned or adopted.
 
 A new manager has an empty ownership registry. Existing or previously created worktrees are therefore preserved unless the same live manager created them.
 
@@ -115,7 +125,7 @@ A new manager has an empty ownership registry. Existing or previously created wo
 
 `collectDiff` requires current ownership and a still-registered worktree at the expected canonical path. It resolves the worktree's current head, checks status before and after `git diff --binary --full-index <base> <head>`, and resolves the head again.
 
-The result uses the stored full base and exact captured head. `clean` is true only when both status checks are empty and the head did not change. If the head changes during collection, reject with `worktree_changed` rather than returning a mismatched patch. Uncommitted and untracked non-ignored changes produce `clean: false`; they are not represented as committed patch content.
+The result uses the stored full base and exact captured head. Collect stdout as `Buffer` chunks and concatenate them without UTF-8 decoding; binary patches and non-UTF-8 bytes therefore remain byte-for-byte intact. Consumers must choose an explicit encoding when converting to text. `clean` is true only when both status checks are empty and the head did not change. If the head changes during collection, reject with `worktree_changed` rather than returning a mismatched patch. Uncommitted and untracked non-ignored changes produce `clean: false`; they are not represented as committed patch content.
 
 The adapter does not label a dirty diff review-ready or execute project checks.
 
@@ -137,7 +147,9 @@ Use real temporary repositories with no remotes:
 4. Prove tracked modifications and untracked files each produce `clean: false` and block cleanup.
 5. Prove the main checkout, a manually created worktree, a missing worktree and a worktree known only to a new manager remain untouched.
 6. Prove invalid base input, existing destinations, changed registration and Git failures do not cause forced deletion or ownership adoption.
-7. Run all existing core tests plus Git integration tests, strict type-check and offline tests locally and on Node 24/26 CI.
+7. Prove missing trust fails before subprocess execution; inherited Git environment cannot redirect commands; repository hooks and external diff/textconv helpers are not executed.
+8. Reject relative or nested worktree roots before creating directories, and round-trip a binary/non-UTF-8 patch as `Buffer` without corruption.
+9. Run all existing core tests plus Git integration tests, strict type-check and offline tests locally and on the Linux Node 24/26 CI matrix. Other operating systems remain unverified.
 
 ## Open questions
 
