@@ -8,5 +8,6 @@ Status progresses from **Draft** to **Accepted** or **Rejected** by an explicit 
 | --- | --- | --- |
 | [0001](0001-architecture.md) | Draft | Portable core, OpenCode integration and optional hosting services |
 | [0002](0002-task-role-evidence-contracts.md) | Draft | Task, role, run and revision-bound evidence contracts |
+| [0003](0003-local-git-worktrees.md) | Draft | Local worktree ownership, exact diffs and safe cleanup |
 
 Future subjects: configuration and trust, role selection, forge capabilities, review evidence, instruction discovery, measurement integrity, recovery, escalation and permission boundaries.
