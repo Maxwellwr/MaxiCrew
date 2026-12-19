@@ -21,9 +21,25 @@ export const runGit: CommandRunner = async ({ cwd, args }) => {
   env.GIT_CONFIG_NOSYSTEM = "1";
   env.GIT_CONFIG_GLOBAL = devNull;
   env.GIT_TERMINAL_PROMPT = "0";
+  env.HOME = devNull;
+  env.XDG_CONFIG_HOME = devNull;
+
+  const safeArgs = [
+    "-c",
+    `core.hooksPath=${devNull}`,
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "status.showUntrackedFiles=all",
+    "-c",
+    `core.attributesFile=${devNull}`,
+    "-c",
+    `core.excludesFile=${devNull}`,
+    ...args,
+  ];
 
   return new Promise((resolve, reject) => {
-    const child = spawn("git", [...args], {
+    const child = spawn("git", safeArgs, {
       cwd,
       env,
       shell: false,

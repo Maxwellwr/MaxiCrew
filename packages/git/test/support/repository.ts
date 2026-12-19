@@ -78,6 +78,24 @@ export function removeTestRepository(fixture: TestRepository): void {
   rmSync(fixture.root, { recursive: true, force: true });
 }
 
+export function createAdditionalRepository(
+  fixture: TestRepository,
+  name: string,
+): { path: string; baseRevision: string } {
+  const path = join(fixture.root, name);
+  mkdirSync(path, { recursive: true });
+  fixture.git(fixture.root, ["init", "--initial-branch=main", path]);
+  fixture.git(path, ["config", "user.name", "Synthetic Test"]);
+  fixture.git(path, ["config", "user.email", "synthetic@example.invalid"]);
+  writeFileSync(join(path, "README.md"), `synthetic ${name}\n`);
+  fixture.git(path, ["add", "README.md"]);
+  fixture.git(path, ["commit", "-m", "Synthetic sibling"]);
+  return {
+    path,
+    baseRevision: fixture.git(path, ["rev-parse", "HEAD"]).toString("utf8").trim(),
+  };
+}
+
 export function writeExecutable(path: string, content: string): void {
   writeFileSync(path, content, { mode: 0o755 });
   chmodSync(path, 0o755);
